@@ -155,6 +155,10 @@ class GalandaApp(App):
         Window.show_cursor = False
 
         self.state = AppState(ASSETS_DIR)
+        # Keeps retrying emails that couldn't be sent because the Wi-Fi was
+        # down (see email_sender.queue_for_later()), including ones left
+        # over from before a reboot.
+        email_sender.start_outbox_worker()
         # (widget, translation_key, attribute_name) triples -- see
         # register_i18n()/refresh_all_text() below.
         self.i18n_registry = []
@@ -426,7 +430,17 @@ class GalandaApp(App):
             try:
                 email_sender.send_image(email_address, filepath)
             except email_sender.EmailSendError as caught:
-                error = caught
+                if caught.transient:
+                    # Network trouble (flaky Wi-Fi) even after retries: hand
+                    # the picture to the outbox, which keeps retrying in the
+                    # background -- the visitor just sees the normal
+                    # "sent" flow and gets the mail a bit later.
+                    try:
+                        email_sender.queue_for_later(email_address, filepath)
+                    except OSError as queue_error:
+                        error = queue_error
+                else:
+                    error = caught
             finally:
                 # The exported PNG is only ever a means to email it --
                 # nothing else reads it afterwards, so it shouldn't pile up
@@ -434,7 +448,8 @@ class GalandaApp(App):
                 # failed send: the bar stays open and confirm_send()
                 # re-exports a fresh file on retry, so there's nothing to
                 # keep this one around for.
-                os.remove(filepath)
+                if os.path.exists(filepath):  # moved away if queued
+                    os.remove(filepath)
             # Clock.schedule_once is thread-safe to call from a background
             # thread (unlike touching widgets/properties directly here) --
             # it marshals _finish_send() back onto the main thread.

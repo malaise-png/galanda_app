@@ -20,3 +20,6 @@ email_config.py
 
 # Debug screenshots from live-testing the running app.
 _debug_*.png
+
+# Emails waiting for the network to come back (see email_sender.py).
+outbox/
